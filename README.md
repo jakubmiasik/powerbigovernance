@@ -103,6 +103,12 @@ access" no longer exposes the app.
 
 ## Who can see what
 
+The service-principal connection test requests fresh tokens and calls both Fabric and Power BI
+admin workspace-list APIs. Its result includes each API's outcome, request ID when available, and
+only the token's tenant, application and audience identifiers (never the token or secret).
+Success means at least one workspace-list API is accessible; inspect both outcomes for partial access.
+If workspace refresh fails on both APIs, it reports both failures instead of hiding the Fabric error.
+
 Signing in says *who* someone is; **Settings → Users & Access** says *what they may do*. Each person is
 granted:
 

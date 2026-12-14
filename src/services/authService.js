@@ -237,6 +237,7 @@ async function getAccessTokenForSP(spConfig, options = {}) {
   const app = await getConfidentialClient(spConfig, options);
   const result = await app.acquireTokenByClientCredential({
     scopes: ['https://analysis.windows.net/powerbi/api/.default'],
+    skipCache: options.forceRefresh === true,
   });
   if (!result || !result.accessToken) throw new Error('Failed to acquire Power BI access token');
   return result.accessToken;
@@ -246,6 +247,7 @@ async function getFabricTokenForSP(spConfig, options = {}) {
   const app = await getConfidentialClient(spConfig, options);
   const result = await app.acquireTokenByClientCredential({
     scopes: ['https://api.fabric.microsoft.com/.default'],
+    skipCache: options.forceRefresh === true,
   });
   if (!result || !result.accessToken) throw new Error('Failed to acquire Fabric API access token');
   return result.accessToken;
