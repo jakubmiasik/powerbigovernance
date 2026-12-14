@@ -4,7 +4,6 @@ const router = express.Router();
 const db = require('../services/databaseService');
 const { isEncryptionConfigured } = require('../services/secretCryptoService');
 const {
-  getAccessTokenForSP,
   getKeyVaultDelegatedAuthUrl,
   acquireKeyVaultDelegatedToken,
 } = require('../services/authService');
@@ -136,11 +135,11 @@ router.post('/sp/test/:id', async (req, res) => {
     if (!sp) return res.json({ success: false, message: 'Service principal not found.' });
 
     const keyVaultAuthUrl = buildKeyVaultAuthUrl(req, sp.id, '/settings');
-    await getAccessTokenForSP(sp, {
+    const result = await require('../services/powerbiService').createPowerBIService(sp, {
       keyVaultDelegatedToken: getDelegatedKeyVaultTokenFromSession(req),
       keyVaultAuthUrl,
-    });
-    res.json({ success: true, message: 'Successfully connected to Power BI API.' });
+    }).testConnection();
+    res.json(result);
   } catch (err) {
     if (err.code === 'KEYVAULT_USER_AUTH_REQUIRED') {
       return res.status(403).json({

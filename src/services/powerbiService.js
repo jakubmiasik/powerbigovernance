@@ -108,6 +108,8 @@ function buildApiError(err) {
   // failure to the user instead of surfacing a bare status code.
   apiError.status = status || null;
   apiError.apiMessage = message;
+  apiError.requestId = err.response?.data?.requestId || err.response?.data?.error?.requestId || err.response?.headers?.['request-id'] || null;
+  if (apiError.requestId) apiError.message += ` (request ID: ${apiError.requestId})`;
   const info = explainStatus(status);
   if (info) {
     apiError.explanation = info.explanation;
@@ -279,12 +281,50 @@ function createPowerBIService(spConfig, authOptions = {}) {
 
   // ── Workspaces: try Fabric Admin API first, fallback to PBI Admin API ──
   async function getWorkspaces() {
-    const fabricData = await tryFabricGet('/workspaces');
-    if (fabricData) return fabricData.workspaces || fabricData.value || [];
+    let fabricError;
+    try {
+      const fabricData = await safeGet(await getFabricToken(), FABRIC_ADMIN + '/workspaces');
+      return fabricData.workspaces || fabricData.value || [];
+    } catch (err) {
+      fabricError = err;
+    }
     // Fallback: PBI Admin API
-    const pbiToken = await getToken();
-    const data = await safeGet(pbiToken, PBI_ADMIN + '/groups', { $top: 5000 });
-    return data.value || [];
+    try {
+      const pbiToken = await getToken();
+      const data = await safeGet(pbiToken, PBI_ADMIN + '/groups', { $top: 5000 });
+      return data.value || [];
+    } catch (err) {
+      err.message = `Fabric /v1/admin/workspaces: ${fabricError.message}; Power BI /v1.0/myorg/admin/groups: ${err.message}`;
+      throw err;
+    }
+  }
+
+  async function testConnection() {
+    const checks = [];
+    for (const [name, acquire, url, audience, params] of [
+      ['Fabric', getFabricTokenForSP, FABRIC_ADMIN + '/workspaces', 'https://api.fabric.microsoft.com', {}],
+      ['Power BI', getAccessTokenForSP, PBI_ADMIN + '/groups', 'https://analysis.windows.net/powerbi/api', { $top: 1 }],
+    ]) {
+      let identity = '';
+      try {
+        const token = await acquire(spConfig, { ...authOptions, forceRefresh: true });
+        // Diagnostic decoding only; the remote API validates the token.
+        const claims = JSON.parse(Buffer.from(token.split('.')[1], 'base64url').toString('utf8'));
+        const clientId = claims.appid || claims.azp;
+        const matches = (a, b) => String(a || '').toLowerCase() === String(b || '').toLowerCase();
+        identity = `tenant=${claims.tid || 'missing'}, application=${clientId || 'missing'}, audience=${claims.aud || 'missing'}`;
+        if (!matches(claims.tid, spConfig.tenant_id) || !matches(clientId, spConfig.client_id) ||
+            !matches(String(claims.aud || '').replace(/\/$/, ''), audience)) {
+          throw new Error('Token identity does not match the configured tenant, application or API audience.');
+        }
+        await safeGet(token, url, params);
+        checks.push({ success: true, message: `${name}: API access verified (${identity}).` });
+      } catch (err) {
+        if (err.code === 'KEYVAULT_USER_AUTH_REQUIRED') throw err;
+        checks.push({ success: false, message: `${name}: ${err.message}${identity ? ` (${identity})` : ''}` });
+      }
+    }
+    return { success: checks.some(check => check.success), checks, message: checks.map(check => check.message).join(' ') };
   }
 
   /**
@@ -1130,6 +1170,7 @@ function createPowerBIService(spConfig, authOptions = {}) {
 
   return {
     getWorkspaces,
+    testConnection,
     getMyWorkspaces,
     getWorkspaceById,
     getItemsByWorkspace,
